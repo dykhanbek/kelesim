@@ -2,6 +2,7 @@
 // the payment; an administrator confirms it, does the work and attaches the result.
 import { Hono } from "hono";
 import { cleanOrderDetails, initialStatus, NEXT_STATUSES, ORDER_STATUSES, serviceById, STATUS_LABEL, formatTenge, type OrderStatus } from "../../shared/services";
+import { activatePlan, isPeriod, PLAN_TITLE, planFromService, planPrice, planService, type PaidPlan } from "../../shared/plans";
 import type { AppEnv, Env } from "../env";
 import { notifyAdmins, notifyUser, requireAdmin } from "../lib/admin";
 import { requireAuth } from "../lib/auth";
@@ -75,6 +76,39 @@ orders.post("/", async (c) => {
   }
   const d = cleaned.details;
   await notifyAdmins(c.env, `🆕 Заказ ${number}: ${service.title.ru}${service.price ? ` · ${formatTenge(service.price)}` : ""}\nКлиент: ${user.name || user.login} · ${contact}\n${Object.values(d).join(" · ").slice(0, 600)}\n${c.env.APP_URL}/app/admin?order=${id}`);
+  const row = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first<OrderRow>();
+  return c.json({ order: toApi(row!), payment: paymentInfo(c.env) }, 201);
+});
+
+/** Subscription purchase: an order with the Kaspi transfer details; the plan starts once an admin confirms the payment. */
+orders.post("/plan", async (c) => {
+  const user = c.get("user");
+  const body = await readJson(c);
+  const plan = body.plan === "basic" || body.plan === "pro" ? (body.plan as PaidPlan) : null;
+  const months = Number(body.months);
+  if (!plan || !isPeriod(months)) throw new ApiError(422, "order_field", { field: "plan" });
+  if (user.login.endsWith("@kelisim.demo")) throw new ApiError(409, "demo_plan");
+  const service = planService(plan);
+  // Re-use an unpaid request for the same plan and period instead of piling up duplicates
+  const open = await c.env.DB.prepare("SELECT * FROM orders WHERE user_id = ? AND service = ? AND status = 'awaiting_payment' AND details_json = ?")
+    .bind(user.id, service, JSON.stringify({ plan, months: String(months) })).first<OrderRow>();
+  if (open) return c.json({ order: toApi(open), payment: paymentInfo(c.env) });
+  const id = uid();
+  const price = planPrice(plan, months);
+  let number = await nextNumber(c.env.DB);
+  const insert = (num: string) =>
+    c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO orders (id, number, user_id, service, status, price, details_json, contact) VALUES (?, ?, ?, ?, 'awaiting_payment', ?, ?, ?)")
+        .bind(id, num, user.id, service, price, JSON.stringify({ plan, months: String(months) }), user.login),
+      log(c.env.DB, id, "awaiting_payment"),
+    ]);
+  try {
+    await insert(number);
+  } catch {
+    number = `${number}-${id.slice(0, 4)}`;
+    await insert(number);
+  }
+  await notifyAdmins(c.env, `🧾 Заявка ${number}: тариф ${PLAN_TITLE[plan].ru} на ${months} мес. · ${formatTenge(price)}\nКлиент: ${user.name || user.login}\n${c.env.APP_URL}/app/admin?order=${id}`);
   const row = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first<OrderRow>();
   return c.json({ order: toApi(row!), payment: paymentInfo(c.env) }, 201);
 });
@@ -160,6 +194,31 @@ admin.get("/orders/:id", async (c) => {
     deal: deal ? { number: deal.number, amount: deal.amount, currency: deal.currency, counterparty: JSON.parse(deal.data_json).counterparty } : null,
     events: events.results,
   });
+});
+
+/** Confirms the payment of a plan order and switches the plan on (extending or upgrading the current one). */
+admin.post("/orders/:id/activate", async (c) => {
+  const db = c.env.DB;
+  const r = await db.prepare("SELECT * FROM orders WHERE id = ?").bind(c.req.param("id")).first<OrderRow>();
+  if (!r) throw new ApiError(404, "not_found");
+  const plan = planFromService(r.service);
+  if (!plan) throw new ApiError(409, "order_status");
+  if (r.status !== "awaiting_payment" && r.status !== "payment_reported") throw new ApiError(409, "order_status");
+  const months = Number((JSON.parse(r.details_json) as Record<string, string>).months);
+  if (!isPeriod(months)) throw new ApiError(422, "order_field", { field: "plan" });
+  const u = await db.prepare("SELECT plan, plan_expires_at FROM users WHERE id = ?").bind(r.user_id).first<{ plan: string; plan_expires_at: string | null }>();
+  if (!u) throw new ApiError(404, "not_found");
+  const a = activatePlan({ plan: u.plan, expiresAt: u.plan_expires_at }, plan, months);
+  const until = a.expiresAt.split("-").reverse().join(".");
+  const now = nowIso();
+  const result = `Тариф «${PLAN_TITLE[plan].ru}» активирован до ${until} включительно.${a.carriedDays ? ` Добавлено ${a.carriedDays} дн. за остаток прежнего тарифа.` : ""}`;
+  await db.batch([
+    db.prepare("UPDATE users SET plan = ?, plan_expires_at = ?, plan_reminded_on = NULL WHERE id = ?").bind(a.plan, a.expiresAt, r.user_id),
+    db.prepare("UPDATE orders SET status = 'done', result_text = ?, updated_at = ?, done_at = ? WHERE id = ?").bind(result, now, now, r.id),
+    log(db, r.id, "done", `plan ${a.plan} until ${a.expiresAt}`),
+  ]);
+  await notifyUser(c.env, r.user_id, `Kelisim · оплата получена. ${result}\n${c.env.APP_URL}/app/settings?tab=plan`);
+  return c.json({ ok: true, plan: a.plan, expires_at: a.expiresAt, carried_days: a.carriedDays });
 });
 
 admin.patch("/orders/:id", async (c) => {

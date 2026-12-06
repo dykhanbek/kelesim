@@ -1,4 +1,6 @@
 // Kelisim Worker entry: JSON API under /api, static React app from Workers Assets, daily cron.
+import { feedback, metrics } from "./routes/feedback";
+import { planMaintenance } from "./lib/billing";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv, Env } from "./env";
@@ -39,7 +41,9 @@ app.route("/api/counterparties", counterparties);
 app.route("/api/deals", deals);
 app.route("/api/contracts", contracts);
 app.route("/api/orders", orders);
+app.route("/api/admin/metrics", metrics);
 app.route("/api/admin", admin);
+app.route("/api/feedback", feedback);
 app.route("/api/telegram", telegram);
 app.route("/api", tracker);
 app.route("/api", files);
@@ -61,5 +65,7 @@ export default {
     ctx.waitUntil(sendDueReminders(env).then((n) => console.log(`Reminders sent: ${n}`)));
     // Housekeeping: old demo accounts, expired sessions, stale rate-limit buckets
     ctx.waitUntil(cleanup(env).then((r) => console.log("Cleanup", JSON.stringify(r))));
+    // Subscriptions: renewal reminders and expiry
+    ctx.waitUntil(planMaintenance(env).then((r) => console.log("Plans", JSON.stringify(r))));
   },
 } satisfies ExportedHandler<Env>;

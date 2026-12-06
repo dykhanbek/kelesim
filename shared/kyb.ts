@@ -67,6 +67,63 @@ export function ownershipChain(cpName: string, related: RelatedParty[] = []): st
 export const hasBeneficiary = (cp: Pick<CounterpartyInput, "related">) =>
   (cp.related ?? []).some((p) => p.role === "beneficiary" && p.kind === "person" && p.name.trim());
 
+export interface Holding {
+  name: string;
+  role: RelatedParty["role"];
+  kind: RelatedParty["kind"];
+  /** company this party owns */
+  owns: string;
+  /** direct share in `owns`, % (null = unknown) */
+  direct: number | null;
+  /** indirect share in the supplier through the chain, % (null = unknown) */
+  effective: number | null;
+}
+
+/**
+ * Effective (look-through) ownership of the supplier. Each party owns the company named in `of`, or the
+ * nearest company above it in the list, or the supplier itself. Effective share = product of the shares
+ * along the path: 60% of a parent that holds 80% of the supplier = 48% of the supplier.
+ */
+export function ownershipGraph(cp: Pick<CounterpartyInput, "name" | "related">): Holding[] {
+  const list = (cp.related ?? []).filter((p) => p.name.trim() && p.role !== "director");
+  const out: Holding[] = [];
+  const eff = new Map<string, number | null>([[cp.name.trim().toLowerCase(), 100]]);
+  list.forEach((p, i) => {
+    let owns = (p.of ?? "").trim();
+    if (!owns || !eff.has(owns.toLowerCase())) {
+      const above = [...list.slice(0, i)].reverse().find((q) => q.kind === "company");
+      owns = above ? above.name.trim() : cp.name.trim();
+    }
+    const parent = eff.get(owns.toLowerCase()) ?? null;
+    const direct = typeof p.share === "number" && p.share > 0 ? Math.min(100, p.share) : null;
+    const effective = parent !== null && direct !== null ? Math.round(((parent * direct) / 100) * 10) / 10 : null;
+    out.push({ name: p.name.trim(), role: p.role, kind: p.kind, owns, direct, effective });
+    if (p.kind === "company" && !eff.has(p.name.trim().toLowerCase())) eff.set(p.name.trim().toLowerCase(), effective);
+  });
+  return out;
+}
+
+/**
+ * Aggregate stake of listed parties in the supplier (OFAC / EU 50% rule: an entity owned 50% or more,
+ * directly or indirectly, individually or in aggregate, by blocked persons is itself blocked).
+ * null = at least one listed owner has an unknown share.
+ */
+export function blockedStake(cp: Pick<CounterpartyInput, "name" | "related">, hits: PartyHit[]): number | null {
+  const holdings = ownershipGraph(cp);
+  const listed = new Set(hits.filter((h) => h.status === "red" && h.party.role !== "director").map((h) => h.party.name.trim().toLowerCase()));
+  if (!listed.size) return 0;
+  // a listed company's own owners are covered by its stake: count only the topmost listed holdings
+  let total = 0;
+  for (const h of holdings) {
+    if (!listed.has(h.name.toLowerCase())) continue;
+    const parentListed = listed.has(h.owns.toLowerCase());
+    if (parentListed) continue;
+    if (h.effective === null) return null;
+    total += h.effective;
+  }
+  return Math.round(total * 10) / 10;
+}
+
 /** Check item for the ownership chain; null when the user entered no related parties. */
 export function ownershipItem(cp: CounterpartyInput, hits: PartyHit[]): CheckItem | null {
   const related = (cp.related ?? []).filter((p) => p.name.trim());
@@ -75,7 +132,24 @@ export function ownershipItem(cp: CounterpartyInput, hits: PartyHit[]): CheckIte
   const red = hits.find((h) => h.status === "red");
   const pep = hits.find((h) => h.pep);
   const maybe = hits.find((h) => h.status === "yellow" && !h.pep);
-  const meta = { hits: hits.map((h) => ({ name: h.party.name, role: h.party.role, list: h.list, entry: h.entry, score: h.score, status: h.status, pep: h.pep })), chain };
+  const holdings = ownershipGraph(cp);
+  const meta = { hits: hits.map((h) => ({ name: h.party.name, role: h.party.role, list: h.list, entry: h.entry, score: h.score, status: h.status, pep: h.pep })), chain, holdings };
+  const stake = blockedStake(cp, hits);
+  const directorListed = hits.some((h) => h.status === "red" && h.party.role === "director");
+  if (red && !directorListed && stake !== null && stake < 50) {
+    return {
+      id: "ownership",
+      status: "yellow",
+      title: { ru: "Миноритарная доля у лица под санкциями", kk: "Санкциядағы тұлғада миноритарлық үлес", en: "Minority stake held by a sanctioned party" },
+      text: {
+        ru: `${chain}. Лица из санкционных списков владеют в совокупности ${stake}% поставщика — меньше 50%, поэтому по правилу 50% компания сама не считается подсанкционной. Но ЕС учитывает фактический контроль, а банк проведёт углублённую проверку.`,
+        kk: `${chain}. Санкциялық тізімдегі тұлғалар жеткізушінің жиынтығы ${stake}% иеленеді — 50%-дан аз, сондықтан 50% ережесі бойынша компания санкциялық деп саналмайды. Бірақ ЕО нақты бақылауды ескереді, банк тереңдетілген тексеру жүргізеді.`,
+        en: `${chain}. Listed parties own ${stake}% of the supplier in aggregate — below 50%, so under the 50% rule the company itself is not blocked. The EU also looks at actual control, and the bank will apply enhanced due diligence.`,
+      },
+      action: { ru: "Получите подтверждение структуры владения и убедитесь, что лицо под санкциями не контролирует компанию (директор, право подписи).", kk: "Иелік құрылымының растауын алып, санкциядағы тұлғаның компанияны бақыламайтынына көз жеткізіңіз.", en: "Get the ownership structure confirmed and make sure the listed party does not control the company (director, signing rights)." },
+      meta: { ...meta, stake },
+    };
+  }
   if (red) {
     const r = ROLE[red.party.role];
     return {
@@ -83,12 +157,12 @@ export function ownershipItem(cp: CounterpartyInput, hits: PartyHit[]): CheckIte
       status: "red",
       title: { ru: "Санкционный риск в цепочке владения", kk: "Иелік тізбегінде санкциялық тәуекел", en: "Sanctions risk in the ownership chain" },
       text: {
-        ru: `${chain}. ${capital(r.ru)} «${red.party.name}» совпадает с записью списка ${red.list} (${red.entry}). Компания, принадлежащая лицу под санкциями, обычно тоже считается подсанкционной (правило 50% OFAC/ЕС) — банк, скорее всего, заблокирует платёж.`,
+        ru: `${chain}. ${capital(r.ru)} «${red.party.name}» совпадает с записью списка ${red.list} (${red.entry}).${stake ? ` Совокупная доля лиц из списков в поставщике: ${stake}%.` : ""} Компания, принадлежащая лицу под санкциями, обычно тоже считается подсанкционной (правило 50% OFAC/ЕС) — банк, скорее всего, заблокирует платёж.`,
         kk: `${chain}. ${capital(r.kk)} «${red.party.name}» ${red.list} тізіміндегі жазбаға сәйкес келеді (${red.entry}). Санкциядағы тұлғаға тиесілі компания әдетте де санкциялық деп саналады (OFAC/ЕО 50% ережесі) — банк төлемді бұғаттауы ықтимал.`,
-        en: `${chain}. The ${r.en} "${red.party.name}" matches a ${red.list} entry (${red.entry}). A company owned by a sanctioned party is usually treated as sanctioned too (OFAC/EU 50% rule) — the bank will most likely block the payment.`,
+        en: `${chain}. The ${r.en} "${red.party.name}" matches a ${red.list} entry (${red.entry}).${stake ? ` Listed parties hold ${stake}% of the supplier in aggregate.` : ""} A company owned by a sanctioned party is usually treated as sanctioned too (OFAC/EU 50% rule) — the bank will most likely block the payment.`,
       },
+      meta: { ...meta, stake },
       action: { ru: "Не платите до проверки: запросите у поставщика выписку из реестра и структуру владения.", kk: "Тексергенге дейін төлемеңіз: жеткізушіден тізілімнен үзінді мен иелік құрылымын сұратыңыз.", en: "Do not pay before verification: request a registry extract and ownership structure from the supplier." },
-      meta,
     };
   }
   if (pep || maybe) {
@@ -129,3 +203,73 @@ export function ownershipItem(cp: CounterpartyInput, hits: PartyHit[]): CheckIte
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ───────────────────────── Links between counterparties ─────────────────────────
+
+export interface OtherCounterparty {
+  name: string;
+  related: RelatedParty[];
+  /** last check result of that counterparty */
+  status: RiskLevel | null;
+}
+
+export interface Link {
+  /** who links the two companies (owner, director or the company itself) */
+  via: string;
+  role: RelatedParty["role"] | "supplier";
+  other: string;
+  otherStatus: RiskLevel | null;
+}
+
+/**
+ * Finds people and companies shared between this supplier and the user's other counterparties:
+ * the same owner or director, or one supplier owning another. Shows hidden groups ("two suppliers,
+ * one owner") and exposure to a counterparty that was flagged before.
+ */
+export function findLinks(cp: Pick<CounterpartyInput, "name" | "related">, others: OtherCounterparty[]): Link[] {
+  const mine = [{ name: cp.name, role: "supplier" as const, kind: "company" as const }, ...(cp.related ?? []).filter((p) => p.name.trim())];
+  const links: Link[] = [];
+  const same = (a: { name: string; kind: string }, b: { name: string; kind: string }) =>
+    a.kind === b.kind && (a.kind === "person" ? personSimilarity(a.name, b.name) : nameSimilarity(a.name, b.name)) >= 0.9;
+  for (const o of others) {
+    if (nameSimilarity(o.name, cp.name) >= 0.95) continue; // the same counterparty
+    const theirs = [{ name: o.name, role: "supplier" as const, kind: "company" as const }, ...o.related.filter((p) => p.name.trim())];
+    for (const m of mine) {
+      if (m.role === "supplier" && theirs.every((t) => t.role === "supplier")) continue;
+      const t = theirs.find((x) => !(m.role === "supplier" && x.role === "supplier") && same(m, x));
+      if (t) links.push({ via: m.name, role: m.role, other: o.name, otherStatus: o.status });
+    }
+  }
+  return links.slice(0, 10);
+}
+
+/** Check item "links"; null when no links were found. */
+export function linksItem(links: Link[]): CheckItem | null {
+  if (!links.length) return null;
+  const risky = links.filter((l) => l.otherStatus === "red" || l.otherStatus === "yellow");
+  const list = (ls: Link[]) => ls.map((l) => `${l.via} → ${l.other}`).join("; ");
+  if (risky.length) {
+    const red = risky.some((l) => l.otherStatus === "red");
+    return {
+      id: "links", status: "yellow",
+      title: { ru: "Связь с контрагентом, у которого есть риск", kk: "Тәуекелі бар контрагентпен байланыс", en: "Linked to a counterparty with a risk flag" },
+      text: {
+        ru: `Общие владельцы или руководители с вашим контрагентом, проверка которого дала ${red ? "красный" : "жёлтый"} результат: ${list(risky)}. Связанные компании часто используют, чтобы обойти санкции или скрыть проблемного поставщика.`,
+        kk: `Тексеруі ${red ? "қызыл" : "сары"} нәтиже берген контрагентпен ортақ иелер немесе басшылар: ${list(risky)}. Байланысты компаниялар санкцияларды айналып өту үшін жиі қолданылады.`,
+        en: `Shared owners or directors with a counterparty whose check was ${red ? "red" : "yellow"}: ${list(risky)}. Related companies are often used to get around sanctions or hide a problem supplier.`,
+      },
+      action: { ru: "Выясните, как компании связаны, и не платите, пока связь не объяснена.", kk: "Компаниялардың қалай байланысқанын анықтаңыз және байланыс түсіндірілгенше төлемеңіз.", en: "Find out how the companies are related and do not pay until the link is explained." },
+      meta: { links },
+    };
+  }
+  return {
+    id: "links", status: "green",
+    title: { ru: "Найдены связи с другими вашими поставщиками", kk: "Басқа жеткізушілеріңізбен байланыстар табылды", en: "Links to your other suppliers found" },
+    text: {
+      ru: `${list(links)}. Это одна группа компаний: учитывайте при переговорах о цене и при распределении заказов.`,
+      kk: `${list(links)}. Бұл бір компаниялар тобы: бағаны келіскенде ескеріңіз.`,
+      en: `${list(links)}. This is one group of companies: keep it in mind when negotiating prices and splitting orders.`,
+    },
+    meta: { links },
+  };
+}

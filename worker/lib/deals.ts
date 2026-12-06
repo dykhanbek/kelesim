@@ -1,6 +1,8 @@
 // Deal service: persistence + business operations shared by routes, the cron job and the Telegram bot.
 import { applyUcn, checkDeal, dealTotal, screenCounterparty } from "../../shared/compliance";
-import { ratesFor, sanctionsFor } from "./external";
+import { mediaFor, ratesFor, sanctionsFor } from "./external";
+import { transactionParties } from "../../shared/evasion";
+import type { OtherCounterparty } from "../../shared/kyb";
 import { todayKz } from "../../shared/dates";
 import { ownershipItem, screenRelated } from "../../shared/kyb";
 import type { CheckItem, ComplianceResult, CounterpartyInput, DealInput, ScreeningResult } from "../../shared/types";
@@ -97,14 +99,21 @@ export async function upsertCounterparty(
   if (!id) {
     id = uid();
     await db
-      .prepare("INSERT INTO counterparties (id, user_id, name, name_local, country, address, bank_details, related_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, userId, cp.name.trim(), cp.name_local ?? "", cp.country, cp.address ?? "", cp.bank_details ?? "", JSON.stringify(cp.related ?? []))
+      .prepare("INSERT INTO counterparties (id, user_id, name, name_local, country, address, bank_details, related_json, reg_code, business_scope, diligence_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, userId, cp.name.trim(), cp.name_local ?? "", cp.country, cp.address ?? "", cp.bank_details ?? "", JSON.stringify(cp.related ?? []), cp.reg_code ?? "", cp.business_scope ?? "", JSON.stringify(cp.diligence ?? {}))
       .run();
   } else {
     // related parties are only overwritten when the caller sent them (a deal without owners keeps the card's list)
     await db
-      .prepare("UPDATE counterparties SET name = ?, name_local = ?, country = ?, address = ?, bank_details = ?, related_json = COALESCE(?, related_json) WHERE id = ?")
-      .bind(cp.name.trim(), cp.name_local ?? "", cp.country, cp.address ?? "", cp.bank_details ?? "", cp.related?.length ? JSON.stringify(cp.related) : null, id)
+      .prepare(
+        `UPDATE counterparties SET name = ?, name_local = ?, country = ?, address = ?, bank_details = ?, related_json = COALESCE(?, related_json),
+           reg_code = COALESCE(?, reg_code), business_scope = COALESCE(?, business_scope), diligence_json = COALESCE(?, diligence_json) WHERE id = ?`,
+      )
+      .bind(
+        cp.name.trim(), cp.name_local ?? "", cp.country, cp.address ?? "", cp.bank_details ?? "", cp.related?.length ? JSON.stringify(cp.related) : null,
+        cp.reg_code?.trim() ? cp.reg_code : null, cp.business_scope?.trim() ? cp.business_scope : null,
+        cp.diligence && Object.keys(cp.diligence).length ? JSON.stringify(cp.diligence) : null, id,
+      )
       .run();
   }
   if (screening) await saveScreening(db, id, screening);
@@ -134,12 +143,29 @@ export async function screenAndSave(env: Env, cpId: string, cp: CounterpartyInpu
   return s;
 }
 
+/** The user's other counterparties with their owners, for the link analysis. */
+export async function otherCounterparties(db: D1Database, userId: string, cp: Pick<CounterpartyInput, "id" | "name">): Promise<OtherCounterparty[]> {
+  const rows = await db
+    .prepare("SELECT id, name, related_json, check_status FROM counterparties WHERE user_id = ? AND lower(name) != lower(?) ORDER BY created_at DESC LIMIT 200")
+    .bind(userId, cp.name.trim())
+    .all<{ id: string; name: string; related_json: string | null; check_status: string | null }>();
+  return rows.results
+    .filter((r) => r.id !== cp.id)
+    .map((r) => ({ name: r.name, related: r.related_json ? JSON.parse(r.related_json) : [], status: (r.check_status as OtherCounterparty["status"]) ?? null }));
+}
+
 /** Runs the compliance engine on the stored deal data and persists the result. */
 export async function runCheck(env: Env, row: DealRow): Promise<ComplianceResult> {
   const db = env.DB;
   const data = JSON.parse(row.data_json) as DealInput;
-  const [src, rates] = await Promise.all([sanctionsFor(env, data.counterparty), ratesFor(env, data.terms.sign_date)]);
-  const result = applyUcn(checkDeal(data, new Date(), { sanctions: src.entries, persons: src.persons, listsVersion: src.version, rates }), row.ucn);
+  const extra = transactionParties(data).map((p) => p.name);
+  const [src, rates, media, others] = await Promise.all([
+    sanctionsFor(env, data.counterparty, extra),
+    ratesFor(env, data.terms.sign_date),
+    mediaFor(env, data.counterparty),
+    otherCounterparties(db, row.user_id, data.counterparty),
+  ]);
+  const result = applyUcn(checkDeal(data, new Date(), { sanctions: src.entries, persons: src.persons, listsVersion: src.version, rates, media, others }), row.ucn);
   const cpId = await upsertCounterparty(db, row.user_id, data.counterparty, screenCounterparty(data.counterparty, src.entries, new Date(), src.version));
   if (data.counterparty.id !== cpId) {
     data.counterparty.id = cpId;

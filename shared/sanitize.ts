@@ -1,5 +1,6 @@
 // Coerces untrusted JSON into a well-typed DealInput (server side), keeping drafts lenient.
-import { CURRENCIES, INCOTERMS, type DealInput, type GoodsItem, type RelatedParty } from "./types";
+import { CURRENCIES, INCOTERMS, type DealInput, type DealPayment, type DiligenceAnswer, type DiligenceKey, type GoodsItem, type RelatedParty } from "./types";
+import { DILIGENCE_KEYS } from "./diligence";
 import { emptyDeal } from "./sample";
 
 const s = (v: unknown, max = 300) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -21,8 +22,26 @@ export function sanitizeRelated(raw: unknown): RelatedParty[] {
       name: s(p?.name, 200),
       country: iso2(p?.country),
       ...(share > 0 ? { share: Math.min(100, share) } : {}),
+      ...(typeof p?.of === "string" && p.of.trim() ? { of: s(p.of, 200) } : {}),
     };
   });
+}
+
+export function sanitizeDiligence(raw: unknown): Partial<Record<DiligenceKey, DiligenceAnswer>> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: Partial<Record<DiligenceKey, DiligenceAnswer>> = {};
+  for (const k of DILIGENCE_KEYS) if (r[k] === "clear" || r[k] === "found") out[k] = r[k] as DiligenceAnswer;
+  return out;
+}
+
+function sanitizePayment(raw: unknown): DealPayment | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  return {
+    beneficiary: oneOf(p.beneficiary, ["supplier", "third_party"] as const, "supplier"),
+    beneficiary_name: s(p.beneficiary_name, 200),
+    bank_country: iso2(p.bank_country),
+  };
 }
 
 export function sanitizeDeal(raw: unknown): DealInput {
@@ -53,6 +72,9 @@ export function sanitizeDeal(raw: unknown): DealInput {
       address: s(cp.address, 400),
       bank_details: s(cp.bank_details, 400),
       related: sanitizeRelated(cp.related),
+      reg_code: s(cp.reg_code, 40).trim(),
+      business_scope: s(cp.business_scope, 2000),
+      diligence: sanitizeDiligence(cp.diligence),
     },
     goods: goods.length ? goods : def.goods,
     currency: oneOf(r.currency, CURRENCIES, "USD"),
@@ -78,5 +100,6 @@ export function sanitizeDeal(raw: unknown): DealInput {
       reexport: rt.reexport === true,
     },
     for_children: r.for_children === true,
+    ...(sanitizePayment(r.payment) ? { payment: sanitizePayment(r.payment) } : {}),
   };
 }

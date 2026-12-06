@@ -1,5 +1,5 @@
 // Thin fetch wrapper around the Worker JSON API.
-import type { CheckItem, ComplianceResult, DealInput, RelatedParty, ScreeningResult } from "../shared/types";
+import type { CheckItem, ComplianceResult, DealInput, DiligenceAnswer, DiligenceKey, RelatedParty, ScreeningResult } from "../shared/types";
 
 export class HttpError extends Error {
   constructor(public status: number, public code: string, public details: any) {
@@ -56,6 +56,8 @@ export interface Me {
   is_demo?: boolean;
   /** processes service orders (/app/admin) */
   is_admin?: boolean;
+  /** last day of the paid plan; null = no end date */
+  plan_expires_at?: string | null;
 }
 
 export interface DealSummary {
@@ -119,6 +121,9 @@ export interface Counterparty {
   check: (ScreeningResult & { ownership?: CheckItem | null }) | null;
   deals_count?: number;
   related?: RelatedParty[];
+  reg_code?: string;
+  business_scope?: string;
+  diligence?: Partial<Record<DiligenceKey, DiligenceAnswer>>;
 }
 
 // ── Contract reviews and service orders ──────────────────
@@ -140,7 +145,8 @@ export interface Review {
 export interface Order {
   id: string;
   number: string;
-  service: ServiceId;
+  /** a service id, or plan_basic / plan_pro for a subscription */
+  service: ServiceId | "plan_basic" | "plan_pro";
   status: OrderStatus;
   price: number | null;
   deal_id: string | null;

@@ -1,3 +1,4 @@
+import { signupSource } from "../components/Final";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { takePending } from "./Contracts";
@@ -60,7 +61,7 @@ export function Register() {
     }
     setBusy(true);
     try {
-      await api.post("/auth/register", { login, password, accept, pd_consent: pd, marketing, name, lang });
+      await api.post("/auth/register", { login, password, accept, pd_consent: pd, marketing, name, lang, source: signupSource() });
       await refresh();
       // sign-up started from a service or the contract check continues there; otherwise set up the company
       const next = new URLSearchParams(window.location.search).get("next") ?? "";

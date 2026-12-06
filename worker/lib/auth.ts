@@ -1,4 +1,5 @@
 // Password hashing (PBKDF2-SHA256 via WebCrypto) and cookie sessions stored in D1.
+import { effectivePlan } from "../../shared/plans";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, UserRow } from "../env";
@@ -67,16 +68,19 @@ export async function destroySession(c: Context<AppEnv>) {
   deleteCookie(c, COOKIE, { path: "/" });
 }
 
-const USER_COLUMNS = "u.id, u.login, u.name, u.lang, u.plan, u.onboarding_step, u.telegram_chat_id, u.telegram_link_code, u.email, u.email_reminders, u.created_at, u.terms_accepted_at, u.pd_consent_at, u.marketing_consent, u.marketing_consent_at, u.consent_version, u.verified_at";
+const USER_COLUMNS = "u.id, u.login, u.name, u.lang, u.plan, u.onboarding_step, u.telegram_chat_id, u.telegram_link_code, u.email, u.email_reminders, u.created_at, u.terms_accepted_at, u.pd_consent_at, u.marketing_consent, u.marketing_consent_at, u.consent_version, u.verified_at, u.plan_expires_at, u.signup_source";
+
+/** A paid plan past its expiry date is Free, even before the nightly job resets it. */
+const withPlan = (u: UserRow | null): UserRow | null => (u ? { ...u, plan: effectivePlan(u.plan, u.plan_expires_at) } : null);
 
 export async function currentUser(c: Context<AppEnv>): Promise<UserRow | null> {
   const token = getCookie(c, COOKIE);
   if (!token) return null;
-  return c.env.DB.prepare(
+  return withPlan(await c.env.DB.prepare(
     `SELECT ${USER_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(await sha256(token), new Date().toISOString())
-    .first<UserRow>();
+    .first<UserRow>());
 }
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -87,5 +91,5 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 export async function getUser(db: D1Database, id: string): Promise<UserRow | null> {
-  return db.prepare(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = ?`).bind(id).first<UserRow>();
+  return withPlan(await db.prepare(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = ?`).bind(id).first<UserRow>());
 }

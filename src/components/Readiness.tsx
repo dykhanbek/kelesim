@@ -1,6 +1,6 @@
 // Deal Readiness: score 0–100 by five areas, reasons, stages, import checklist and the
 // KYB / route editors for a saved deal.
-import { Check, ChevronDown, ChevronUp, CircleDashed, MinusCircle, ShieldCheck, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleDashed, FileCheck2, MinusCircle, ShieldCheck, Undo2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CHPL_VERSION } from "../../shared/export-control";
@@ -11,6 +11,9 @@ import { api, HttpError, type DealFull } from "../api";
 import { errText, loc, useT, type TKey } from "../i18n";
 import { dmy } from "../lib/format";
 import { EMPTY_ROUTE, RelatedEditor, RouteEditor } from "./RiskEditors";
+import { EMPTY_PAYMENT, PaymentEditor, RegisterChecks, RegistrationFields } from "./Diligence";
+import { diligenceSummary } from "../../shared/diligence";
+import { useF } from "../i18n.final";
 import { useUi } from "./ui";
 
 type DealWithChecklist = DealFull & { checklist?: Record<string, "done" | "na"> };
@@ -68,6 +71,9 @@ export function ReadinessPanel({ deal, onChanged }: { deal: DealWithChecklist; o
   const { toast } = useUi();
   const { checklist, readiness: r } = useReadiness(deal);
   const [kybOpen, setKybOpen] = useState(false);
+  const [ddOpen, setDdOpen] = useState(() => typeof location !== "undefined" && location.hash === "#diligence");
+  const f = useF();
+  const cn = (deal.data.counterparty.country || "").toUpperCase() === "CN";
   const [routeOpen, setRouteOpen] = useState(false);
   const [draft, setDraft] = useState<DealInput>(deal.data);
   const [busy, setBusy] = useState(false);
@@ -188,6 +194,24 @@ export function ReadinessPanel({ deal, onChanged }: { deal: DealWithChecklist; o
         })}
       </div>
 
+      <div className="card mt-24" id="diligence">
+        <button className="details-toggle" style={{ marginBottom: 0 }} onClick={() => setDdOpen((o) => !o)}>
+          {ddOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}<FileCheck2 size={16} />{f("dd.title")}{cn ? ` · ${f("dd.reg.progress", { n: diligenceSummary(deal.data.counterparty.diligence).done, t: diligenceSummary(deal.data.counterparty.diligence).total })}` : ""}
+        </button>
+        {ddOpen && (
+          <div className="mt-16">
+            <RegistrationFields cp={draft.counterparty} onChange={(p) => setDraft({ ...draft, counterparty: { ...draft.counterparty, ...p } })} />
+            {cn && (
+              <>
+                <h3 className="mt-24 mb-8">{f("dd.reg.title")}</h3>
+                <RegisterChecks value={draft.counterparty.diligence ?? {}} onChange={(diligence) => setDraft({ ...draft, counterparty: { ...draft.counterparty, diligence } })} />
+              </>
+            )}
+            <button className="btn btn-primary mt-16" disabled={busy} onClick={() => saveAndRecheck({ counterparty: { ...deal.data.counterparty, reg_code: draft.counterparty.reg_code, business_scope: draft.counterparty.business_scope, diligence: draft.counterparty.diligence } })}>{t("rd.saveRecheck")}</button>
+          </div>
+        )}
+      </div>
+
       <div className="card mt-24">
         <button className="details-toggle" style={{ marginBottom: 0 }} onClick={() => setKybOpen((o) => !o)}>
           {kybOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}<ShieldCheck size={16} />{t("kyb.title")}
@@ -195,7 +219,7 @@ export function ReadinessPanel({ deal, onChanged }: { deal: DealWithChecklist; o
         {kybOpen && (
           <div className="mt-16">
             <p className="muted mb-16">{t("kyb.sub")}</p>
-            <RelatedEditor value={draft.counterparty.related ?? []} onChange={(related) => setDraft({ ...draft, counterparty: { ...draft.counterparty, related } })} />
+            <RelatedEditor supplier={draft.counterparty.name} value={draft.counterparty.related ?? []} onChange={(related) => setDraft({ ...draft, counterparty: { ...draft.counterparty, related } })} />
             <button className="btn btn-primary mt-16" disabled={busy} onClick={() => saveAndRecheck({ counterparty: { ...deal.data.counterparty, related: draft.counterparty.related } })}>{t("rd.saveRecheck")}</button>
           </div>
         )}
@@ -209,7 +233,10 @@ export function ReadinessPanel({ deal, onChanged }: { deal: DealWithChecklist; o
           {routeOpen && (
             <div className="mt-16">
               <RouteEditor value={draft.route ?? EMPTY_ROUTE} onChange={(route) => setDraft({ ...draft, route })} />
-              <button className="btn btn-primary" disabled={busy} onClick={() => saveAndRecheck({ route: draft.route })}>{t("rd.saveRecheck")}</button>
+              <h3 className="mt-8 mb-8">{f("pay.title")}</h3>
+              <p className="small muted mb-16">{f("pay.sub")}</p>
+              <PaymentEditor value={draft.payment ?? { ...EMPTY_PAYMENT, bank_country: draft.counterparty.country }} supplierCountry={draft.counterparty.country} onChange={(payment) => setDraft({ ...draft, payment })} />
+              <button className="btn btn-primary" disabled={busy} onClick={() => saveAndRecheck({ route: draft.route, payment: draft.payment })}>{t("rd.saveRecheck")}</button>
             </div>
           )}
         </div>

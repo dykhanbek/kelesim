@@ -29,9 +29,10 @@ auth.post("/register", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO users (id, login, password_hash, password_salt, name, lang, email,
-                          terms_accepted_at, pd_consent_at, marketing_consent, marketing_consent_at, consent_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, login, hash, salt, str(body.name, 80), lang, isEmail(login) ? login : null, now, now, marketing ? 1 : 0, now, LEGAL_VERSION),
+                          terms_accepted_at, pd_consent_at, marketing_consent, marketing_consent_at, consent_version, signup_source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, login, hash, salt, str(body.name, 80), lang, isEmail(login) ? login : null, now, now, marketing ? 1 : 0, now, LEGAL_VERSION,
+      str(body.source, 40).toLowerCase().replace(/[^a-z0-9_.-]/g, "")),
     consentLogStmt(c, id, "terms", true),
     consentLogStmt(c, id, "personal_data", true),
     consentLogStmt(c, id, "marketing", marketing),

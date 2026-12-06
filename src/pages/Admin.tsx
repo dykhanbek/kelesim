@@ -10,6 +10,9 @@ import { loc, useT } from "../i18n";
 import { useS } from "../i18n.services";
 import { dmy } from "../lib/format";
 import { STATUS_BADGE } from "./Services";
+import { usePlanOrderTitle } from "../components/Final";
+import { useF } from "../i18n.final";
+import type { Kpi, Metrics } from "../../shared/metrics";
 
 type AdminOrder = Order & { admin_note: string; user_login: string; user_name: string; company: string | null };
 interface Detail {
@@ -23,6 +26,8 @@ interface Stats { users: number; verified: number; deals: number; reviews: numbe
 function OrderModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { t, lang } = useT();
   const s = useS();
+  const f = useF();
+  const orderTitle = usePlanOrderTitle();
   const { toast } = useUi();
   const [d, setD] = useState<Detail | null>(null);
   const [form, setForm] = useState({ result_text: "", result_url: "", admin_note: "", price: "" });
@@ -49,8 +54,21 @@ function OrderModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
   if (!d) return <Modal title="…" onClose={onClose} wide><Loading variant="inline" /></Modal>;
   const o = d.order;
   const sv = serviceById(o.service);
+  const planTitle = orderTitle(o);
+  const isPlan = planTitle !== null;
+  const activate = async () => {
+    setError("");
+    try {
+      const r = await api.post<{ expires_at: string }>(`/admin/orders/${id}/activate`);
+      toast(f("bill.activated", { date: dmy(r.expires_at) }));
+      onChanged();
+      await load();
+    } catch {
+      setError(t("common.error"));
+    }
+  };
   return (
-    <Modal title={`${o.number} · ${sv ? loc(sv.title, lang) : o.service}`} onClose={onClose} wide>
+    <Modal title={`${o.number} · ${planTitle ?? (sv ? loc(sv.title, lang) : o.service)}`} onClose={onClose} wide>
       <div className="row mb-16">
         <span className={`badge ${STATUS_BADGE[o.status]}`}>{loc(STATUS_LABEL[o.status], lang)}</span>
         <span className="muted small">{dmy(o.created_at)}</span>
@@ -72,9 +90,12 @@ function OrderModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
           <Field label={s("ad.resultUrl")}><input className="input" value={form.result_url} onChange={(e) => setForm({ ...form, result_url: e.target.value })} /></Field>
           <Field label={s("ad.note")}><textarea className="textarea" value={form.admin_note} onChange={(e) => setForm({ ...form, admin_note: e.target.value })} /></Field>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
+          {isPlan && (o.status === "awaiting_payment" || o.status === "payment_reported") && (
+            <button className="btn btn-primary btn-block mb-16" onClick={activate}>{f("bill.activate")}</button>
+          )}
           <div className="row">
             <button className="btn btn-secondary btn-sm" onClick={() => save()}>{t("common.save")}</button>
-            {NEXT_STATUSES[o.status].map((n) => (
+            {NEXT_STATUSES[o.status].filter((n) => !isPlan || n === "cancelled").map((n) => (
               <button key={n} className={`btn btn-sm ${n === "cancelled" ? "btn-ghost" : "btn-primary"}`} onClick={() => save(n)}>→ {loc(STATUS_LABEL[n], lang)}</button>
             ))}
           </div>
@@ -94,12 +115,15 @@ function OrderModal({ id, onClose, onChanged }: { id: string; onClose: () => voi
 export function AdminPage() {
   const { t, lang } = useT();
   const s = useS();
+  const f = useF();
+  const orderTitle = usePlanOrderTitle();
   const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
   const [orders, setOrders] = useState<AdminOrder[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [filter, setFilter] = useState<OrderStatus | "">("");
   const open = sp.get("order");
+  const view = sp.get("view") === "metrics" ? "metrics" : "orders";
 
   const load = () => {
     api.get<{ orders: AdminOrder[] }>(`/admin/orders${filter ? `?status=${filter}` : ""}`).then((r) => setOrders(r.orders)).catch(() => setOrders([]));
@@ -111,7 +135,12 @@ export function AdminPage() {
   return (
     <>
       <div className="crumbs">{t("shell.account")} / {s("nav.admin")}</div>
-      <h1 className="mb-24">{s("ad.title")}</h1>
+      <h1 className="mb-16">{s("ad.title")}</h1>
+      <div className="tabs admin-tabs" role="tablist">
+        <button role="tab" aria-selected={view === "orders"} className={view === "orders" ? "on" : ""} onClick={() => setSp({})}>{f("m.tab.orders")}</button>
+        <button role="tab" aria-selected={view === "metrics"} className={view === "metrics" ? "on" : ""} onClick={() => setSp({ view: "metrics" })}>{f("m.tab.metrics")}</button>
+      </div>
+      {view === "metrics" ? <MetricsView /> : <>
       {stats && (
         <div className="stats stats-4">
           <div className="card stat"><div className="label">{s("ad.users")}</div><div className="value">{stats.users}</div><div className="muted small">{s("ad.usersWeek", { n: stats.users_week })}</div></div>
@@ -133,10 +162,11 @@ export function AdminPage() {
             <tbody>
               {orders.map((o) => {
                 const sv = serviceById(o.service);
+                const pt = orderTitle(o);
                 return (
                   <tr key={o.id} className="clickable" onClick={() => setSp({ order: o.id })}>
                     <td><b style={{ fontWeight: 500 }}>{o.number}</b></td>
-                    <td>{sv ? loc(sv.title, lang) : o.service}</td>
+                    <td>{pt ?? (sv ? loc(sv.title, lang) : o.service)}</td>
                     <td>{o.user_name || o.user_login}<span className="muted small m-block"> {o.contact}</span></td>
                     <td className="m-num">{o.price === null ? "—" : formatTenge(o.price)}</td>
                     <td className="m-inline"><span className={`badge ${STATUS_BADGE[o.status]}`}>{loc(STATUS_LABEL[o.status], lang)}</span></td>
@@ -148,7 +178,61 @@ export function AdminPage() {
           </table>
         )}
       </div>
+      </>}
       {open && <OrderModal id={open} onClose={() => setSp({})} onChanged={load} />}
+    </>
+  );
+}
+
+function fmtKpi(k: Kpi, lang: string): string {
+  if (k.value === null) return "—";
+  const n = k.value.toLocaleString(lang === "en" ? "en-US" : "ru-RU");
+  return k.unit === "%" ? `${n}%` : k.unit === "min" ? `${n} ${lang === "en" ? "min" : "мин"}` : k.unit === "h" ? `${n} ${lang === "en" ? "h" : "ч"}` : k.unit === "kzt" ? formatTenge(k.value) : n;
+}
+
+/** Success metrics of the pilot: KPI cards with targets, the funnel and acquisition channels. */
+function MetricsView() {
+  const { lang } = useT();
+  const f = useF();
+  const [m, setM] = useState<Metrics | null>(null);
+  useEffect(() => { api.get<Metrics>("/admin/metrics").then(setM).catch(() => setM(null)); }, []);
+  if (!m) return <Loading variant="inline" />;
+  const top = m.funnel[0]?.n || 1;
+  return (
+    <>
+      <div className="row mb-16" style={{ justifyContent: "space-between" }}>
+        <p className="muted">{f("m.sub")}</p>
+        <a className="btn btn-secondary btn-sm" href="/api/admin/metrics/csv">{f("m.export")}</a>
+      </div>
+      <div className="kpi-grid mb-24">
+        {m.kpis.map((k) => (
+          <div key={k.id} className={`card kpi st-${k.status}`}>
+            <div className="label">{loc(k.title, lang)}</div>
+            <div className="value">{fmtKpi(k, lang)}</div>
+            <div className="meta"><span>{k.target ? f("m.target", { t: `${k.target.op === ">=" ? "≥" : "≤"} ${fmtKpi({ ...k, value: k.target.value }, lang)}` }) : ""}</span><span>{k.value === null ? f("m.noData") : f("m.n", { n: k.n })}</span></div>
+            <div className="small muted">{loc(k.hint, lang)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="two-col">
+        <div className="card">
+          <h3 className="mb-16">{f("m.funnel")}</h3>
+          {m.funnel.map((s) => (
+            <div className="funnel-row" key={s.id}>
+              <span>{loc(s.title, lang)}</span>
+              <div className="bar"><span style={{ width: `${(s.n / top) * 100}%` }} /></div>
+              <b style={{ textAlign: "right" }}>{s.n}</b>
+            </div>
+          ))}
+        </div>
+        <div className="card">
+          <h3 className="mb-16">{f("m.sources")}</h3>
+          <table className="table">
+            <thead><tr><th>{f("m.source")}</th><th>{f("m.signups")}</th><th>{f("m.activated")}</th><th>{f("m.paid")}</th></tr></thead>
+            <tbody>{m.sources.map((r) => <tr key={r.source}><td>{r.source || f("m.direct")}</td><td>{r.signups}</td><td>{r.activated}</td><td>{r.paid}</td></tr>)}</tbody>
+          </table>
+        </div>
+      </div>
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sanitizeRelated } from "../../shared/sanitize";
+import { sanitizeDiligence, sanitizeRelated } from "../../shared/sanitize";
 import type { CounterpartyInput } from "../../shared/types";
 import type { AppEnv } from "../env";
 import { requireAuth } from "../lib/auth";
@@ -17,6 +17,9 @@ function parse(body: Record<string, unknown>): CounterpartyInput {
     address: str(body.address, 400),
     bank_details: str(body.bank_details, 400),
     related: sanitizeRelated(body.related),
+    reg_code: str(body.reg_code, 40),
+    business_scope: str(body.business_scope, 2000),
+    diligence: sanitizeDiligence(body.diligence),
   };
   const errors: Record<string, string> = {};
   if (cp.name.length < 2) errors.name = "required";
@@ -86,6 +89,6 @@ counterparties.delete("/:id", async (c) => {
 });
 
 function withCheck(row: Record<string, unknown>) {
-  const { check_json, related_json, ...rest } = row;
-  return { ...rest, related: related_json ? JSON.parse(String(related_json)) : [], check: check_json ? JSON.parse(String(check_json)) : null };
+  const { check_json, related_json, diligence_json, ...rest } = row;
+  return { ...rest, related: related_json ? JSON.parse(String(related_json)) : [], diligence: diligence_json ? JSON.parse(String(diligence_json)) : {}, check: check_json ? JSON.parse(String(check_json)) : null };
 }

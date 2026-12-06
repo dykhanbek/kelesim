@@ -1,3 +1,4 @@
+import { usePlanOrderTitle } from "../components/Final";
 import { Check, Clock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -128,6 +129,7 @@ export function OrderCard({ o, payment, onChanged, highlight }: { o: Order; paym
   const s = useS();
   const { toast, confirm } = useUi();
   const sv = serviceById(o.service);
+  const planTitle = usePlanOrderTitle()(o);
   const price = o.price !== null ? formatTenge(o.price) : "";
   const act = async (path: "paid" | "cancel") => {
     if (path === "cancel" && !(await confirm({ title: s("sv.cancelQ", { n: o.number }), ok: s("sv.cancel"), danger: true }))) return;
@@ -139,7 +141,7 @@ export function OrderCard({ o, payment, onChanged, highlight }: { o: Order; paym
     <div className={`order ${highlight ? "hl" : ""}`} id={`order-${o.id}`}>
       <div className="order-head">
         <div>
-          <b>{sv ? loc(sv.title, lang) : o.service}</b>
+          <b>{planTitle ?? (sv ? loc(sv.title, lang) : o.service)}</b>
           <div className="small muted">{o.number} · {dmy(o.created_at)}{price ? ` · ${price}` : ""}{o.details.supplier ? ` · ${o.details.supplier}` : ""}</div>
         </div>
         <span className={`badge ${STATUS_BADGE[o.status]}`}>{loc(STATUS_LABEL[o.status], lang)}</span>

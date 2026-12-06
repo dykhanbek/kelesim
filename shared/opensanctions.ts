@@ -1,6 +1,7 @@
 // Helpers for real sanctions data from OpenSanctions (https://www.opensanctions.org, CC BY-NC 4.0).
 // Used by scripts/import-sanctions.mjs (CSV → D1) and by the Worker (candidate search via FTS5).
 import { normalizeName } from "./compliance";
+import { nameVariants } from "./translit";
 import type { SanctionsEntry } from "./sanctions-data";
 
 export const OPENSANCTIONS_DATASETS: { dataset: string; list: string; pep?: boolean }[] = [
@@ -100,14 +101,14 @@ const STOP = new Set([
  */
 export function ftsQuery(names: string[]): string | null {
   const tokens = new Set<string>();
-  for (const n of names) {
+  for (const n of names.flatMap(nameVariants)) {
     for (const t of normalizeName(n)) {
       const clean = t.replace(/["*^:()]/g, "");
       if (clean.length >= 3 && !STOP.has(clean)) tokens.add(clean);
       else if (/[一-鿿]/.test(clean) && clean.length >= 2) tokens.add(clean);
     }
   }
-  const list = [...tokens].slice(0, 8);
+  const list = [...tokens].slice(0, 12);
   return list.length ? list.map((t) => `"${t}"`).join(" OR ") : null;
 }
 

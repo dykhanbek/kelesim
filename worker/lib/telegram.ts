@@ -170,7 +170,7 @@ export async function sendDueReminders(env: Env): Promise<number> {
        JOIN users u ON u.id = d.user_id
        JOIN deals dl ON dl.id = d.deal_id
       WHERE d.done_at IS NULL AND d.due_date <= ?
-        AND ((u.telegram_chat_id IS NOT NULL AND u.plan = 'pro') OR (u.email IS NOT NULL AND u.email_reminders = 1))`,
+        AND ((u.telegram_chat_id IS NOT NULL AND u.plan = 'pro' AND (u.plan_expires_at IS NULL OR u.plan_expires_at >= date('now', '+5 hours'))) OR (u.email IS NOT NULL AND u.email_reminders = 1))`,
   )
     .bind(addDays(today, 7))
     .all<DeadlineRow & { chat_id: string | null; lang: string; plan: string; email: string | null; email_reminders: number; number: string; data_json: string; amount: number; currency: string }>();

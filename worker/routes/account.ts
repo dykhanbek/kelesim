@@ -13,7 +13,11 @@ import { ApiError, readJson, str } from "../lib/http";
 export const account = new Hono<AppEnv>();
 account.use("*", requireAuth);
 
-/** Update profile: name, interface language, plan (simulated — no payment in the MVP), onboarding progress. */
+/**
+ * Update profile: name, interface language, onboarding progress, plan.
+ * Paid plans are bought through an order (POST /api/orders/plan) and switched on by an administrator after
+ * the payment; here a user can only go back to Free. Demo accounts may switch freely (nothing is charged).
+ */
 account.patch("/me", async (c) => {
   const user = c.get("user");
   const body = await readJson(c);
@@ -21,7 +25,12 @@ account.patch("/me", async (c) => {
   const vals: unknown[] = [];
   if (typeof body.name === "string") { sets.push("name = ?"); vals.push(str(body.name, 80)); }
   if (body.lang === "ru" || body.lang === "en" || body.lang === "kk") { sets.push("lang = ?"); vals.push(body.lang); }
-  if (body.plan === "free" || body.plan === "basic" || body.plan === "pro") { sets.push("plan = ?"); vals.push(body.plan); }
+  if (body.plan === "free" || body.plan === "basic" || body.plan === "pro") {
+    const demo = user.login.endsWith("@kelisim.demo");
+    if (body.plan !== "free" && !demo) throw new ApiError(402, "payment_required");
+    sets.push("plan = ?", "plan_expires_at = ?");
+    vals.push(body.plan, null);
+  }
   if (typeof body.email === "string") {
     const email = str(body.email, 120).toLowerCase();
     if (email && !isEmail(email)) throw new ApiError(422, "validation", { email: "invalid_email" });
@@ -65,7 +74,7 @@ account.get("/export", async (c) => {
   const user = c.get("user");
   const db = c.env.DB;
   const q = (sql: string) => db.prepare(sql).bind(user.id).all().then((r) => r.results);
-  const [company, counterparties, deals, deadlines, events, files, consents, reviews, orders] = await Promise.all([
+  const [company, counterparties, deals, deadlines, events, files, consents, reviews, orders, feedback] = await Promise.all([
     db.prepare("SELECT * FROM companies WHERE user_id = ?").bind(user.id).first(),
     q("SELECT * FROM counterparties WHERE user_id = ?"),
     q("SELECT * FROM deals WHERE user_id = ?"),
@@ -75,6 +84,7 @@ account.get("/export", async (c) => {
     q("SELECT kind, granted, version, ip, user_agent, created_at FROM consent_log WHERE user_id = ? ORDER BY created_at"),
     q("SELECT id, deal_id, filename, text, score, risk, created_at FROM contract_reviews WHERE user_id = ?"),
     q("SELECT number, service, status, price, details_json, contact, result_text, result_url, created_at, done_at FROM orders WHERE user_id = ?"),
+    q("SELECT kind, deal_id, sus, nps, answers_json, comment, created_at FROM feedback WHERE user_id = ?"),
   ]);
   const parse = (rows: any[]) => rows.map((r) => {
     const out: Record<string, unknown> = { ...r };
@@ -82,7 +92,7 @@ account.get("/export", async (c) => {
     return out;
   });
   const { telegram_link_code: _code, ...profile } = user;
-  const body = JSON.stringify({ exported_at: new Date().toISOString(), profile, company, counterparties, deals: parse(deals), deadlines, events, proof_files: files, consents, contract_reviews: reviews, orders }, null, 2);
+  const body = JSON.stringify({ exported_at: new Date().toISOString(), profile, company, counterparties, deals: parse(deals), deadlines, events, proof_files: files, consents, contract_reviews: reviews, orders, feedback }, null, 2);
   return new Response(body, {
     headers: {
       "content-type": "application/json; charset=utf-8",

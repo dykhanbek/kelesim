@@ -46,7 +46,11 @@ export function sampleDeal(today = todayKz()): DealInput {
         { role: "beneficiary", kind: "person", name: "Huang Lixin", country: "CN", share: 100 },
         { role: "director", kind: "person", name: "Huang Lixin", country: "CN" },
       ],
+      reg_code: "91440101MA5CKL3T29",
+      business_scope: "服装、纺织品的生产与销售；货物进出口 (production and sale of garments and textiles; import and export of goods)",
+      diligence: { registry: "clear", abnormal: "clear", enforcement: "clear", court: "clear", insolvency: "clear" },
     },
+    payment: { beneficiary: "supplier", beneficiary_name: "", bank_country: "CN" },
     for_children: true,
     route: { origin: "CN", transit: [], end_user_country: "KZ", end_user_name: "", reexport: false },
     goods: [

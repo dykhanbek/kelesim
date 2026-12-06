@@ -57,6 +57,10 @@ export async function seedDemo(db: D1Database, userId: string) {
         { role: "parent", kind: "company", name: "Pearl Delta Holdings Limited", country: "HK", share: 70 },
         { role: "beneficiary", kind: "person", name: "Mark Demopolitik", country: "CN", share: 70 },
       ],
+      // Due-diligence demo: the scope covers electronics, not footwear; one court dispute was found
+      reg_code: "91440300MA5FRED01T",
+      business_scope: "电子产品、通讯设备的销售；货物进出口 (sale of electronics and communication equipment; import and export)",
+      diligence: { registry: "clear", abnormal: "clear", enforcement: "clear", court: "found", insolvency: "clear" },
     },
     for_children: true,
     goods: [
