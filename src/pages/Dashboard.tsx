@@ -1,3 +1,4 @@
+import { SurveyCard } from "../components/Final";
 import { Plus, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -96,6 +97,8 @@ export function Dashboard() {
           <div className="muted small">{d.stats.attention ? t("dash.attentionNote") : t("dash.attentionNone")}</div>
         </div>
       </div>
+
+      <SurveyCard />
 
       {d.overdue.length > 0 && (
         <div className="card card-risk mb-24" style={{ boxShadow: "none" }}>

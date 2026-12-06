@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronUp, ShieldCheck, Trash2, Wand2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, FileCheck2, Search, ShieldCheck, Trash2, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { dealTotal, validateDeal, type FieldErrors } from "../../shared/compliance";
@@ -8,6 +8,9 @@ import { sampleDeal } from "../../shared/sample";
 import { CURRENCIES, INCOTERMS, type DealInput, type GoodsItem } from "../../shared/types";
 import { api, type Counterparty, type DealFull } from "../api";
 import { EMPTY_ROUTE, RelatedEditor, RouteEditor } from "../components/RiskEditors";
+import { EMPTY_PAYMENT, PaymentEditor, RegisterChecks, RegistrationFields } from "../components/Diligence";
+import { diligenceSummary } from "../../shared/diligence";
+import { useF } from "../i18n.final";
 import { Field, Hint, Loading } from "../components/ui";
 import { loc, useT, type TKey } from "../i18n";
 import { money } from "../lib/format";
@@ -32,6 +35,8 @@ export function Wizard() {
   const [save, setSave] = useState<"saved" | "saving" | "idle">("idle");
   const [cps, setCps] = useState<Counterparty[]>([]);
   const [more, setMore] = useState(false);
+  const [regOpen, setRegOpen] = useState(false);
+  const f = useF();
   const dirty = useRef(false);
   const timer = useRef<number>(0);
 
@@ -142,7 +147,7 @@ export function Wizard() {
                   <div className="saved-cp">
                     {cps.map((c) => (
                       <button key={c.id} type="button" className={data.counterparty.id === c.id ? "on" : ""}
-                        onClick={() => update((d) => ({ ...d, counterparty: { id: c.id, name: c.name, name_local: c.name_local, country: c.country, address: c.address, bank_details: c.bank_details, related: c.related ?? [] } }))}>
+                        onClick={() => update((d) => ({ ...d, counterparty: { id: c.id, name: c.name, name_local: c.name_local, country: c.country, address: c.address, bank_details: c.bank_details, related: c.related ?? [], reg_code: c.reg_code ?? "", business_scope: c.business_scope ?? "", diligence: c.diligence ?? {} } }))}>
                         {c.name}
                       </button>
                     ))}
@@ -171,10 +176,24 @@ export function Wizard() {
                   onChange={(ev) => update((d) => { d.counterparty.bank_details = ev.target.value; return d; })} />
               </Field>
               <div className="wiz-section">
+                <div className="wiz-section-h"><FileCheck2 size={18} />{f("dd.title")}</div>
+                <p className="small muted mb-16">{f("dd.sub")}</p>
+                <RegistrationFields cp={data.counterparty} onChange={(p) => update((d) => { Object.assign(d.counterparty, p); return d; })} />
+              </div>
+              <div className="wiz-section">
                 <div className="wiz-section-h"><ShieldCheck size={18} />{t("kyb.title")} <span className="small muted">({t("kyb.recommended")})</span></div>
                 <p className="small muted mb-16">{t("kyb.sub")}</p>
-                <RelatedEditor value={data.counterparty.related ?? []} onChange={(related) => update((d) => { d.counterparty.related = related; return d; })} />
+                <RelatedEditor supplier={data.counterparty.name} value={data.counterparty.related ?? []} onChange={(related) => update((d) => { d.counterparty.related = related; return d; })} />
               </div>
+              {data.counterparty.country === "CN" && (
+                <div className="wiz-section">
+                  <button type="button" className="details-toggle" style={{ marginBottom: 0 }} onClick={() => setRegOpen((o) => !o)}>
+                    {regOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}<Search size={16} />{f("dd.reg.title")}
+                    <span className="small muted">· {f("dd.reg.progress", { n: diligenceSummary(data.counterparty.diligence).done, t: diligenceSummary(data.counterparty.diligence).total })}</span>
+                  </button>
+                  {regOpen && <div className="mt-16"><RegisterChecks value={data.counterparty.diligence ?? {}} onChange={(diligence) => update((d) => { d.counterparty.diligence = diligence; return d; })} /></div>}
+                </div>
+              )}
             </>
           )}
 
@@ -288,6 +307,14 @@ export function Wizard() {
                   <div className="wiz-section-h">{t("route.title")}</div>
                   <p className="small muted mb-16">{t("route.sub")}</p>
                   <RouteEditor value={data.route ?? { ...EMPTY_ROUTE, origin: data.counterparty.country || "CN" }} onChange={(route) => update((d) => ({ ...d, route }))} />
+                </div>
+              )}
+              {data.contract_type !== "services" && (
+                <div className="wiz-section">
+                  <div className="wiz-section-h">{f("pay.title")}</div>
+                  <p className="small muted mb-16">{f("pay.sub")}</p>
+                  <PaymentEditor value={data.payment ?? { ...EMPTY_PAYMENT, bank_country: data.counterparty.country || "CN" }} supplierCountry={data.counterparty.country || "CN"}
+                    onChange={(payment) => update((d) => ({ ...d, payment }))} />
                 </div>
               )}
               <button className="details-toggle" onClick={() => setMore((m) => !m)}>{more ? <ChevronUp size={16} /> : <ChevronDown size={16} />}{t("wiz.more")}</button>

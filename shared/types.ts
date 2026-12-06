@@ -44,7 +44,13 @@ export interface RelatedParty {
   name: string;
   country: string; // ISO alpha-2, may be ""
   share?: number; // ownership %, optional
+  /** company this party owns: "" / undefined = the nearest company above it in the list, or the supplier */
+  of?: string;
 }
+
+/** Manual due-diligence lookups in official Chinese registers (litigation, enforcement, insolvency). */
+export type DiligenceKey = "registry" | "abnormal" | "enforcement" | "court" | "insolvency";
+export type DiligenceAnswer = "clear" | "found";
 
 export interface CounterpartyInput {
   id?: string;
@@ -55,6 +61,21 @@ export interface CounterpartyInput {
   bank_details: string;
   /** ownership chain in order: parent companies → ultimate beneficial owner; plus director */
   related?: RelatedParty[];
+  /** registration code: Chinese Unified Social Credit Code (18 characters) or another registry number */
+  reg_code?: string;
+  /** business scope (经营范围) as written in the registry extract */
+  business_scope?: string;
+  /** results of the guided checks in official registers, entered by the user */
+  diligence?: Partial<Record<DiligenceKey, DiligenceAnswer>>;
+}
+
+/** Who receives the money and where (sanctions-evasion red flags). */
+export interface DealPayment {
+  beneficiary: "supplier" | "third_party";
+  /** name of the third party that receives the payment */
+  beneficiary_name: string;
+  /** country of the beneficiary's bank, ISO */
+  bank_country: string;
 }
 
 /** Route and end use of the goods (export-control / diversion risk). */
@@ -104,6 +125,8 @@ export interface DealInput {
   route?: DealRoute;
   /** goods are intended for children and teenagers (EAEU TR CU 007/2011) */
   for_children?: boolean;
+  /** payment beneficiary and bank country */
+  payment?: DealPayment;
 }
 
 export interface SanctionsMatch {
@@ -114,7 +137,7 @@ export interface SanctionsMatch {
 }
 
 export interface CheckItem {
-  id: "sanctions" | "ownership" | "export" | "ucn" | "repatriation";
+  id: "sanctions" | "ownership" | "links" | "company" | "activity" | "diligence" | "media" | "export" | "enduser" | "evasion" | "ucn" | "repatriation";
   status: RiskLevel;
   title: L10n;
   text: L10n;

@@ -62,6 +62,23 @@ export function computeReadiness({ deal, check, checklist, ucn, docsGenerated }:
     lose("counterparty", 3, L("Не указан руководитель поставщика", "Жеткізуші басшысы көрсетілмеген", "The supplier's director is not specified"));
   if (!deal.counterparty.bank_details.trim())
     lose("counterparty", 4, L("Нет банковских реквизитов поставщика", "Жеткізушінің банк деректемелері жоқ", "No supplier bank details"), L("Сверьте реквизиты с официальным письмом поставщика — это защищает от подмены счёта.", "Деректемелерді жеткізушінің ресми хатымен салыстырыңыз — бұл шотты ауыстырудан қорғайды.", "Verify the bank details against an official letter from the supplier — protects against invoice fraud."));
+  const cn = (deal.counterparty.country || "").toUpperCase() === "CN";
+  if (cn && !deal.counterparty.reg_code?.trim())
+    lose("counterparty", 3, L("Не указан регистрационный код поставщика (USCC)", "Жеткізушінің тіркеу коды (USCC) көрсетілмеген", "The supplier's registration code (USCC) is missing"), L("Попросите фото бизнес-лицензии: код из 18 знаков указан на ней и на печати.", "Бизнес-лицензияның фотосын сұратыңыз: 18 таңбалы код онда және мөрде көрсетілген.", "Ask for a photo of the business licence: the 18-character code is on it and on the chop."));
+  const company = item("company");
+  if (company && company.status !== "green") lose("counterparty", company.status === "red" ? 10 : 6, company.title as T3, company.action as T3);
+  const activity = item("activity");
+  if (goods && !deal.counterparty.business_scope?.trim() && cn)
+    lose("counterparty", 2, L("Не указана сфера деятельности поставщика из реестра", "Тізілімнен жеткізушінің қызмет саласы көрсетілмеген", "The supplier's registered business scope is missing"));
+  if (activity?.status === "yellow") lose("counterparty", 4, activity.title as T3, activity.action as T3);
+  const dil = item("diligence");
+  if (cn && !dil)
+    lose("counterparty", 4, L("Суды, долги и банкротство поставщика не проверены", "Жеткізушінің соттары, борыштары және банкроттығы тексерілмеген", "Court, debt and insolvency records of the supplier not checked"), L("Пройдите проверку в госреестрах КНР на вкладке «Проверка» или закажите проверку поставщика.", "«Тексеру» қойындысында ҚХР мемлекеттік тізілімдерінде тексеруден өтіңіз немесе жеткізушіні тексеруге тапсырыс беріңіз.", "Run the official register checks on the Check tab or order a supplier check."));
+  else if (dil && dil.status !== "green") lose("counterparty", dil.status === "red" ? 20 : 6, dil.title as T3, dil.action as T3);
+  const links = item("links");
+  if (links?.status === "yellow") lose("counterparty", 5, links.title as T3, links.action as T3);
+  const media = item("media");
+  if (media?.status === "yellow") lose("counterparty", 4, media.title as T3, media.action as T3);
   const own = item("ownership");
   if (own?.status === "yellow") lose("counterparty", 8, L("В структуре владения есть лицо, требующее проверки (PEP или похожее имя)", "Иелік құрылымында тексеруді қажет ететін тұлға бар (PEP немесе ұқсас атау)", "The ownership structure includes a person needing review (PEP or similar name)"));
   if (own?.status === "red") lose("counterparty", 25, own.title as T3, own.action as T3);
@@ -72,6 +89,12 @@ export function computeReadiness({ deal, check, checklist, ucn, docsGenerated }:
   else {
     if (sanc?.status === "red") lose("sanctions", 15, sanc.title as T3, sanc.action as T3);
     else if (sanc?.status === "yellow") lose("sanctions", 7, sanc.title as T3, sanc.action as T3);
+    const eu = item("enduser");
+    if (eu?.status === "red") lose("sanctions", 15, eu.title as T3, eu.action as T3);
+    else if (eu?.status === "yellow") lose("sanctions", 6, eu.title as T3, eu.action as T3);
+    const ev = item("evasion");
+    if (ev?.status === "red") lose("sanctions", 12, ev.title as T3, ev.action as T3);
+    else if (ev?.status === "yellow") lose("sanctions", 5, ev.title as T3, ev.action as T3);
     const exp = item("export");
     if (exp?.status === "red") lose("sanctions", 10, exp.title as T3, exp.action as T3);
     else if (exp?.status === "yellow") lose("sanctions", 5, exp.title as T3, exp.action as T3);
@@ -123,7 +146,7 @@ export function computeReadiness({ deal, check, checklist, ucn, docsGenerated }:
   const conformityOpen = checklistProgress(checklist).open.filter((i) => i.group !== "customs").length;
   const stages = [
     { id: "sign" as const, title: L("Подписание", "Қол қою", "Signing"), ready: noRed && Boolean(check) },
-    { id: "pay" as const, title: L("Оплата", "Төлем", "Payment"), ready: noRed && Boolean(check) && !(check?.ucn_required && !ucn) && item("sanctions")?.status === "green" && (item("ownership")?.status ?? "green") === "green" },
+    { id: "pay" as const, title: L("Оплата", "Төлем", "Payment"), ready: noRed && Boolean(check) && !(check?.ucn_required && !ucn) && item("sanctions")?.status === "green" && (item("ownership")?.status ?? "green") === "green" && (item("diligence")?.status ?? "green") !== "red" && (item("evasion")?.status ?? "green") !== "red" },
     { id: "ship" as const, title: L("Отгрузка и ввоз", "Жөнелту және әкелу", "Shipping and import"), ready: noRed && Boolean(check) && (!goods || conformityOpen === 0) },
   ];
 

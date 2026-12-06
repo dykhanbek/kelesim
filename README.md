@@ -87,8 +87,9 @@ For frontend hot reload, run `npx wrangler dev` in one terminal and `npm run dev
 ## 3. Test
 
 ```bash
-npm test              # 102 unit tests: compliance rules, deadlines, validation, documents,
-                      #   OpenSanctions CSV import, FTS query, NBRK rate parsing
+npm test              # 142 unit tests: compliance rules, deadlines, validation, documents,
+                      #   OpenSanctions CSV import, FTS query, NBRK rate parsing, transliteration,
+                      #   USCC, business scope, ownership shares, evasion flags, plans, KPIs
 npm run typecheck     # TypeScript, frontend + worker
 
 # end-to-end (with `npm run dev` running in another terminal):
@@ -97,6 +98,8 @@ node e2e/journey.mjs && node e2e/services.mjs              # registration → on
                                   # → counterparty screening → red deal → Free limit → demo → mobile
 node e2e/services.mjs             # contract check → sign-up → order → payment → admin closes it; claim letter
 node e2e/mobile-audit.mjs         # screenshots of every screen at 375 px + horizontal-overflow check
+node e2e/final.mjs                # final release: pilot link → due diligence → payment red flags → Cyrillic match
+                                  # → survey → deal outcome → plan purchase → admin activation → success metrics
 ```
 
 ## 4. Deploy to Cloudflare
@@ -185,6 +188,18 @@ The product earns on services around a deal, not on the software: the automatic 
 - **Import cost calculator** (`/calculator`, `shared/landed-cost.ts`): freight, duty, 16% import VAT, fees and cost per unit at the official NBRK rate (`GET /api/rates`).
 - **Sample report** (`/sample-report`): what the customer gets for the supplier check (fictional company).
 - **Claim letter**: deal → "Protection" tab builds a bilingual claim (non-delivery, delay, defects, shortage) from the deal data, with DOCX / PDF export.
+
+### Final release: supplier due diligence, subscriptions and success metrics
+
+- **Cross-script name matching** (`shared/translit.ts`): every name is expanded into Latin variants — Cyrillic (Russian and Kazakh) transliteration, Chinese company terms in English plus toneless pinyin (`pinyin-pro`), and a folded phonetic key (kh/h, w/v, ei/ey…). "Хуавей Текнолоджис" and "华为技术有限公司" both match "Huawei Technologies Co., Ltd.". The variants also feed the FTS candidate query.
+- **Company verification** (`shared/uscc.ts`): the 18-character Chinese Unified Social Credit Code is checked (GB 32100-2015 check character), decoded (entity type, province / city of registration) and compared with the address.
+- **Business activity check** (`shared/business-scope.ts`): the registered business scope (经营范围) is matched against the HS chapters of the goods in Chinese, English and Russian; a trading company without manufacturing in its scope is marked as an intermediary.
+- **Litigation, enforcement, insolvency** (`shared/diligence.ts`): five free official Chinese registers (gsxt, zxgk, wenshu, pccz) with instructions; the user records "nothing found / found", the answers go into the check and the readiness score. Automatic look-ups need paid aggregators — not used.
+- **Advanced ownership analysis** (`shared/kyb.ts`): look-through shares along the chain, the aggregate 50% rule (a listed minority owner is yellow, 50%+ or unknown share is red), and links between the user's counterparties (shared owners / directors, links to a flagged supplier).
+- **End user, payee and evasion red flags** (`shared/evasion.ts`): the named end user and a third-party payee are screened; third-party payments, a beneficiary bank in another country or a transshipment hub (BIS / FinCEN alerts), CHPL goods transiting hubs and offshore intermediaries are flagged.
+- **Adverse media** (`shared/media.ts`, `worker/lib/external.ts`): GDELT DOC 2.0 news search for the supplier with risk words, three-month window, cached for a week in D1 (`media_cache`). Demo suppliers get fixed demo results.
+- **Subscriptions** (`shared/plans.ts`, `worker/lib/billing.ts`): Basic 12 000 ₸ and Pro 29 000 ₸ a month, −10% for 3 months, −20% for 12. Settings → Plan creates an order with Kaspi details; an administrator presses "Payment received — activate"; unused days of the previous plan are carried over. The daily cron sends a renewal reminder 3 days before the end and moves expired plans back to Free. A paid plan cannot be set through the profile API (402).
+- **Success metrics** (`shared/metrics.ts`, `worker/routes/feedback.ts`, Admin → "Success metrics"): activation, time to the document package, time to first value, deals with a risk flagged, deadlines met on time, 30-day retention, SUS usability score and NPS (in-product survey after the first package), paid conversion, revenue, self-reported time saved and loss-free deals (deal-outcome form), estimated legal fees avoided — each with a target, plus the funnel and sign-ups by channel (`?ref=` / `?utm_source=` on any link). CSV export: `/api/admin/metrics/csv`.
 
 ## Environment variables
 

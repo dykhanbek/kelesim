@@ -5,6 +5,7 @@ import { DEMO_RATES, parseNbrkRates, type RateTable } from "../../shared/fx";
 import { ftsQuery } from "../../shared/opensanctions";
 import { PERSONS_DEMO, SANCTIONS_DEMO, SANCTIONS_LISTS_VERSION, type SanctionsEntry } from "../../shared/sanctions-data";
 import type { CounterpartyInput } from "../../shared/types";
+import { demoMedia, gdeltUrl, mediaName, parseGdelt, type MediaResult } from "../../shared/media";
 import type { Env } from "../env";
 
 export interface SanctionsSource {
@@ -17,7 +18,7 @@ export interface SanctionsSource {
 const demoOn = (env: Env) => env.DEMO_SANCTIONS !== "off";
 
 /** Candidate entries for the counterparty and its owners: FTS search in the imported lists + (optionally) demo entries. */
-export async function sanctionsFor(env: Env, cp: Pick<CounterpartyInput, "name" | "name_local" | "related">): Promise<SanctionsSource> {
+export async function sanctionsFor(env: Env, cp: Pick<CounterpartyInput, "name" | "name_local" | "related">, extraNames: string[] = []): Promise<SanctionsSource> {
   const demo = demoOn(env) ? SANCTIONS_DEMO : [];
   const demoPersons = demoOn(env) ? PERSONS_DEMO : [];
   const related = (cp.related ?? []).filter((p) => p.name.trim());
@@ -26,7 +27,7 @@ export async function sanctionsFor(env: Env, cp: Pick<CounterpartyInput, "name" 
     const m = Object.fromEntries(meta.results.map((r) => [r.key, r.value]));
     if (!m.version) return { entries: SANCTIONS_DEMO, persons: PERSONS_DEMO, version: SANCTIONS_LISTS_VERSION };
     // Organisations: the counterparty itself + owner companies
-    const orgNames = [cp.name, cp.name_local, ...related.filter((p) => p.kind === "company").map((p) => p.name)].filter(Boolean);
+    const orgNames = [cp.name, cp.name_local, ...related.filter((p) => p.kind === "company").map((p) => p.name), ...extraNames].filter(Boolean);
     const personNames = related.filter((p) => p.kind === "person").map((p) => p.name);
     const [orgs, persons] = await Promise.all([candidates(env, orgNames, "org"), candidates(env, personNames, "person")]);
     const extra = m.persons ? ` · ${Number(m.persons).toLocaleString("ru-RU")} persons` : "";
@@ -95,4 +96,42 @@ export async function ratesFor(env: Env, date: string): Promise<RateTable> {
 
 function toTable(rows: { date: string; code: string; kzt: number }[]): RateTable {
   return { source: "nbrk", date: rows[0].date, kzt: Object.fromEntries(rows.map((r) => [r.code, r.kzt])) };
+}
+
+const MEDIA_TTL_DAYS = 7;
+
+/**
+ * Adverse-media search for the supplier (GDELT), cached in D1 for a week per query.
+ * Never throws: a network failure gives `source: "unavailable"` and the check simply has no media item.
+ */
+export async function mediaFor(env: Env, cp: Pick<CounterpartyInput, "name">): Promise<MediaResult | null> {
+  const name = mediaName(cp.name);
+  if (!name) return null;
+  const now = new Date().toISOString();
+  if (demoOn(env)) {
+    const demo = demoMedia(cp.name);
+    if (demo) return { source: "demo", query: name, articles: demo, checked_at: now };
+  }
+  try {
+    const cached = await env.DB.prepare("SELECT json, fetched_at FROM media_cache WHERE query = ?").bind(name).first<{ json: string; fetched_at: string }>();
+    if (cached && Date.parse(cached.fetched_at.replace(" ", "T") + "Z") > Date.now() - MEDIA_TTL_DAYS * 86_400_000) return JSON.parse(cached.json) as MediaResult;
+  } catch {
+    /* cache table missing → fetch */
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(gdeltUrl(name), { signal: ctrl.signal, headers: { "User-Agent": "Kelisim compliance check (kelisim.erseit-aid.workers.dev)" } });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`GDELT ${res.status}`);
+    const text = await res.text();
+    // GDELT answers plain text (not JSON) for rejected queries
+    const json = text.trim().startsWith("{") ? JSON.parse(text) : { articles: [] };
+    const result: MediaResult = { source: "gdelt", query: name, articles: parseGdelt(json, name), checked_at: now };
+    await env.DB.prepare("INSERT OR REPLACE INTO media_cache (query, json, fetched_at) VALUES (?, ?, datetime('now'))").bind(name, JSON.stringify(result)).run().catch(() => {});
+    return result;
+  } catch (e) {
+    console.warn("adverse media lookup failed", e);
+    return { source: "unavailable", query: name, articles: [], checked_at: now };
+  }
 }

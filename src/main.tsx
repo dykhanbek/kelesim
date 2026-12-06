@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { AppShell } from "./components/AppShell";
+import { captureSource } from "./components/Final";
 import { Loading, UiProvider } from "./components/ui";
 import { I18nProvider } from "./i18n";
 import { Brokers, DemoStart, Landing, PricingPage } from "./pages/Public";
@@ -110,6 +111,7 @@ function App() {
   );
 }
 
+captureSource();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>

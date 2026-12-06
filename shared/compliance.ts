@@ -12,7 +12,13 @@
 
 import { addDays, diffDays, formatDate, isIsoDate, todayKz } from "./dates";
 import { exportItem } from "./export-control";
-import { ownershipItem, screenRelated } from "./kyb";
+import { findLinks, linksItem, ownershipItem, screenRelated, type OtherCounterparty } from "./kyb";
+import { activityItem } from "./business-scope";
+import { diligenceItem } from "./diligence";
+import { endUserItem, evasionItem } from "./evasion";
+import { mediaItem, type MediaResult } from "./media";
+import { companyItem } from "./uscc";
+import { nameVariants, phoneticKey } from "./translit";
 import { DEMO_RATES, toUsd, type RateTable } from "./fx";
 import {
   EMBARGOED_COUNTRIES,
@@ -34,7 +40,7 @@ import type {
   ScreeningResult,
 } from "./types";
 
-export const RULES_VERSION = "2026.11-kyb";
+export const RULES_VERSION = "2026.12-translit";
 export const UCN_THRESHOLD_USD = 50_000;
 /** Above this many days between first payment and performance, banks ask for justification. */
 export const LONG_REPATRIATION_DAYS = 180;
@@ -80,19 +86,49 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length];
 }
 
-/** Similarity 0..1 combining token overlap and edit distance. */
-export function nameSimilarity(a: string, b: string): number {
+/** Similarity 0..1 of two names written in the same script: token overlap and edit distance. */
+function sameScriptSimilarity(a: string, b: string): number {
   const ta = normalizeName(a);
   const tb = normalizeName(b);
   if (!ta.length || !tb.length) return 0;
-  const sa = new Set(ta);
-  const sb = new Set(tb);
-  const inter = [...sa].filter((t) => sb.has(t)).length;
-  const jaccard = inter / new Set([...sa, ...sb]).size;
+  const sa = [...new Set(ta)];
+  const sb = [...new Set(tb)];
+  // Soft token overlap: a token matches if it is equal or spelled alike after phonetic folding
+  // (technology ~ technologies, Huawei ~ Хуавей).
+  const keyB = sb.map(phoneticKey);
+  const used = new Set<number>();
+  let inter = 0;
+  for (const t of sa) {
+    const k = phoneticKey(t);
+    let hit = -1;
+    for (let j = 0; j < sb.length; j++) {
+      if (used.has(j)) continue;
+      if (t === sb[j] || (k.length >= 3 && keyB[j].length >= 3 && 1 - levenshtein(k, keyB[j]) / Math.max(k.length, keyB[j].length) >= 0.8)) { hit = j; break; }
+    }
+    if (hit >= 0) { used.add(hit); inter++; }
+  }
+  const jaccard = inter / (sa.length + sb.length - inter);
   const ja = ta.join(" ");
   const jb = tb.join(" ");
   const edit = 1 - levenshtein(ja, jb) / Math.max(ja.length, jb.length);
-  return Math.round(Math.max(jaccard, edit) * 100) / 100;
+  let best = Math.max(jaccard, edit);
+  // Transliteration conventions (kh/h, w/v, ei/ey, word breaks): compare folded phonetic keys
+  const ka = phoneticKey(ja);
+  const kb = phoneticKey(jb);
+  if (ka.length >= 4 && kb.length >= 4) best = Math.max(best, 1 - levenshtein(ka, kb) / Math.max(ka.length, kb.length));
+  return best;
+}
+
+/**
+ * Similarity 0..1 of two company or person names, across scripts: every name is expanded into its
+ * Latin variants (Cyrillic transliteration, pinyin with English company terms) and the best pair wins.
+ */
+export function nameSimilarity(a: string, b: string): number {
+  let best = 0;
+  for (const x of nameVariants(a)) {
+    for (const y of nameVariants(b)) best = Math.max(best, sameScriptSimilarity(x, y));
+  }
+  return Math.round(best * 100) / 100;
 }
 
 export const MATCH_THRESHOLD = 0.85; // red: confirmed match
@@ -289,6 +325,10 @@ export interface CheckOptions {
   rates?: RateTable;
   /** Sanctioned persons + PEP records for the owners / director (KYB). */
   persons?: SanctionsEntry[];
+  /** The user's other counterparties, to find shared owners and directors. */
+  others?: OtherCounterparty[];
+  /** Adverse-media search result for the supplier (fetched by the Worker). */
+  media?: MediaResult | null;
 }
 
 export function checkDeal(deal: DealInput, now: Date = new Date(), opts: CheckOptions = {}): ComplianceResult {
@@ -306,9 +346,18 @@ export function checkDeal(deal: DealInput, now: Date = new Date(), opts: CheckOp
   // KYB: ownership chain and director entered by the user
   const ownership = ownershipItem(deal.counterparty, screenRelated(deal.counterparty, opts.sanctions ?? SANCTIONS_DEMO, opts.persons ?? PERSONS_DEMO));
   if (ownership) items.push(ownership);
-  // Export control: CHPL goods + route / end user
-  const exp = exportItem(deal);
-  if (exp) items.push(exp);
+  // Due diligence on the supplier: links to other counterparties, registration code, business scope,
+  // official registers (court, enforcement, insolvency) and adverse media
+  const optional = [
+    linksItem(findLinks(deal.counterparty, opts.others ?? [])),
+    companyItem(deal.counterparty),
+    activityItem(deal),
+    diligenceItem(deal.counterparty),
+    mediaItem(opts.media),
+  ];
+  // Export control: CHPL goods + route; end user / payee screening; evasion red flags
+  optional.push(exportItem(deal), endUserItem(deal, opts.sanctions ?? SANCTIONS_DEMO), evasionItem(deal));
+  for (const it of optional) if (it) items.push(it);
 
   items.push(
     ucn_required

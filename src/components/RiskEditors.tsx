@@ -3,14 +3,19 @@
 import { Plus, Trash2 } from "lucide-react";
 import { COUNTRIES } from "../../shared/countries";
 import type { DealRoute, RelatedParty } from "../../shared/types";
+import { ownershipGraph } from "../../shared/kyb";
 import { useT, type TKey } from "../i18n";
+import { useF } from "../i18n.final";
 import { Field } from "./ui";
 
 export const EMPTY_ROUTE: DealRoute = { origin: "CN", transit: [], end_user_country: "KZ", end_user_name: "", reexport: false };
 
-/** Owners → beneficiary chain + director. */
-export function RelatedEditor({ value, onChange }: { value: RelatedParty[]; onChange: (v: RelatedParty[]) => void }) {
+/** Owners → beneficiary chain + director. `supplier` enables the "owns" selector and look-through shares. */
+export function RelatedEditor({ value, onChange, supplier }: { value: RelatedParty[]; onChange: (v: RelatedParty[]) => void; supplier?: string }) {
   const { t, lang } = useT();
+  const f = useF();
+  const holdings = supplier ? ownershipGraph({ name: supplier || "—", related: value }) : [];
+  const effective = (p: RelatedParty) => holdings.find((h) => h.name === p.name.trim())?.effective ?? null;
   const set = (i: number, p: Partial<RelatedParty>) => onChange(value.map((x, k) => (k === i ? { ...x, ...p } : x)));
   const add = (p: RelatedParty) => onChange([...value, p]);
   return (
@@ -32,8 +37,21 @@ export function RelatedEditor({ value, onChange }: { value: RelatedParty[]; onCh
           </select>
           <input className="input r-share" inputMode="decimal" value={p.share ?? ""} placeholder="%" aria-label={t("kyb.share")} onChange={(e) => set(i, { share: e.target.value ? Number(e.target.value.replace(",", ".")) : undefined })} disabled={p.role === "director"} />
           <button type="button" className="btn btn-ghost r-del" onClick={() => onChange(value.filter((_, k) => k !== i))} aria-label={t("common.delete")}><Trash2 size={16} /></button>
+          {supplier !== undefined && p.role !== "director" && (
+            <div className="r-of small">
+              <span className="muted">{f("own.of")}</span>
+              <select className="select select-sm" value={p.of ?? ""} aria-label={f("own.of")} onChange={(e) => set(i, { of: e.target.value || undefined })}>
+                <option value="">{value.slice(0, i).some((q) => q.kind === "company" && q.name.trim()) ? `${value.slice(0, i).reverse().find((q) => q.kind === "company" && q.name.trim())!.name}` : f("own.supplier")}</option>
+                {[{ name: supplier || f("own.supplier") }, ...value.slice(0, i).filter((q) => q.kind === "company" && q.name.trim() && q.role !== "director")].map((q) => (
+                  <option key={q.name} value={q.name}>{q.name}</option>
+                ))}
+              </select>
+              {effective(p) !== null && <span className="badge badge-indigo">{f("own.effective", { p: effective(p)! })}</span>}
+            </div>
+          )}
         </div>
       ))}
+      {supplier !== undefined && value.some((p) => p.share) && <p className="small muted mt-8">{f("own.hint")}</p>}
       <div className="row mt-8">
         <button type="button" className="btn btn-soft btn-sm" onClick={() => add({ role: "parent", kind: "company", name: "", country: "" })}><Plus size={14} />{t("kyb.addParent")}</button>
         <button type="button" className="btn btn-soft btn-sm" onClick={() => add({ role: "beneficiary", kind: "person", name: "", country: "" })}><Plus size={14} />{t("kyb.addUbo")}</button>

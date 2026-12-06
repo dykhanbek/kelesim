@@ -1,3 +1,4 @@
+import { OutcomeCard } from "../components/Final";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { generatePackage } from "../../shared/documents";
@@ -102,6 +103,7 @@ export function DealPage() {
       </div>
 
       {tab === "overview" && deal.check && <div className="mb-24"><ReadinessMini deal={deal} to={`/app/deals/${id}?tab=readiness`} /></div>}
+      {tab === "overview" && (deal.status === "active" || deal.status === "closed") && <OutcomeCard dealId={deal.id} closed={deal.status === "closed"} />}
       {tab === "readiness" && (deal.check ? <ReadinessPanel deal={deal} onChanged={load} /> : <div className="card"><p className="muted">{t("deal.draftT")}</p></div>)}
 
       {tab === "overview" && (

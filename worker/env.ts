@@ -40,6 +40,9 @@ export interface UserRow {
   marketing_consent_at: string | null;
   consent_version: string | null;
   verified_at: string | null;
+  /** last day of the paid plan (inclusive); null = no expiry */
+  plan_expires_at: string | null;
+  signup_source: string;
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: UserRow } };

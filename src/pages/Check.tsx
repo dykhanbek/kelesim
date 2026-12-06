@@ -39,7 +39,9 @@ export function ResultItems({ items, dealId, dealStatus, ucn, onChanged }: { ite
     if (i.id === "sanctions") return () => nav(saved ? `/app/deals/${dealId}?tab=check` : `/app/deals/${dealId}/edit?step=2`);
     if (i.id === "repatriation") return () => nav(saved ? `/app/deals/${dealId}/documents` : `/app/deals/${dealId}/edit?step=4`);
     if (i.id === "ownership") return () => nav(saved ? `/app/deals/${dealId}?tab=readiness` : `/app/deals/${dealId}/edit?step=2`);
-    if (i.id === "export") return () => nav(saved ? `/app/deals/${dealId}?tab=readiness` : `/app/deals/${dealId}/edit?step=4`);
+    if (i.id === "export" || i.id === "evasion" || i.id === "enduser") return () => nav(saved ? `/app/deals/${dealId}?tab=readiness` : `/app/deals/${dealId}/edit?step=4`);
+    if (i.id === "company" || i.id === "activity" || i.id === "diligence" || i.id === "links" || i.id === "media")
+      return () => nav(saved ? `/app/deals/${dealId}?tab=readiness#diligence` : `/app/deals/${dealId}/edit?step=2`);
     return null;
   };
   return (
@@ -53,6 +55,11 @@ export function ResultItems({ items, dealId, dealStatus, ucn, onChanged }: { ite
             <div>
               <div className="t">{loc(i.title, lang)}</div>
               <div className="d">{loc(i.text, lang)}</div>
+              {i.id === "media" && Array.isArray(i.meta?.articles) && (i.meta!.articles as { title: string; url: string; domain: string }[]).length > 0 && (
+                <ul className="media-list">
+                  {(i.meta!.articles as { title: string; url: string; domain: string }[]).map((a) => <li key={a.url}><a href={a.url} target="_blank" rel="noreferrer noopener">{a.title}</a> <span className="muted small">· {a.domain}</span></li>)}
+                </ul>
+              )}
               {done ? (
                 <div className="a ok">✓ {t("deal.ucnSaved", { ucn: ucn! })}</div>
               ) : i.action && act ? (

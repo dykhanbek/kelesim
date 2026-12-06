@@ -1,6 +1,6 @@
 {
   "name": "kelisim",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Kelisim MVP — bilingual foreign-trade contracts, compliance checks and deadline tracking for Kazakhstan SMBs",
@@ -26,6 +26,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.57.0",
     "pdfjs-dist": "^5.7.284",
+    "pinyin-pro": "^3.29.5",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

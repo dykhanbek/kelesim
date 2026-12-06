@@ -1,3 +1,4 @@
+import { PlanPanel } from "../components/Final";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -7,7 +8,6 @@ import { Field, useUi } from "../components/ui";
 import { VerifyModal } from "../components/Verify";
 import { errText, LANGS, locale, useT, type Lang, type TKey } from "../i18n";
 import { getThemePref, setThemePref, type ThemePref } from "../theme";
-import { PricingCards } from "./Public";
 
 interface TgStatus {
   configured: boolean;
@@ -238,8 +238,8 @@ type Tab = "notifications" | "plan" | "language" | "security" | "privacy";
 
 export function SettingsPage() {
   const { t, lang, setLang } = useT();
-  const { toast, confirm } = useUi();
-  const { me, refresh } = useAuth();
+  const { toast } = useUi();
+  const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
   const tab = (sp.get("tab") as Tab) || "notifications";
   const [pw, setPw] = useState({ current: "", next: "" });
@@ -251,15 +251,6 @@ export function SettingsPage() {
     return () => window.removeEventListener("kls-theme", on);
   }, []);
 
-  const changePlan = async (plan: string) => {
-    const order = ["free", "basic", "pro"];
-    if (me && order.indexOf(plan) < order.indexOf(me.plan)) {
-      if (!(await confirm({ title: t("set.planDownQ", { plan: t(`plan.${plan}` as TKey) }), text: t("set.planDownT") }))) return;
-    }
-    await api.patch("/account/me", { plan });
-    await refresh();
-    toast(t("plan.changed"));
-  };
   const changeLang = async (l: Lang) => {
     setLang(l);
     await api.patch("/account/me", { lang: l });
@@ -285,7 +276,7 @@ export function SettingsPage() {
         ))}
       </div>
       {tab === "notifications" && <><TelegramConnect /><EmailReminders /></>}
-      {tab === "plan" && <PricingCards current={me?.plan} onSelect={changePlan} />}
+      {tab === "plan" && <PlanPanel />}
       {tab === "language" && (
         <div className="card" style={{ maxWidth: 520 }}>
           <h3 className="mb-16">{t("set.langH")}</h3>
